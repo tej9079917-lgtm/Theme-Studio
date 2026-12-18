@@ -16,6 +16,9 @@ import com.example.data.model.FontPairing
 import com.example.data.model.HapticPattern
 import com.example.data.model.IconPackEntity
 import com.example.data.model.LockClockStyle
+import com.example.data.model.SoundPackEntity
+import com.example.data.model.SoundSlot
+import com.example.data.model.SoundSynthPreset
 import com.example.data.model.ThemeMode
 import com.example.data.model.ThemePackageEntity
 import com.example.data.model.WallpaperAdjustments
@@ -26,8 +29,10 @@ import com.example.data.model.WidgetPresetEntity
 import com.example.data.model.WindowsPresetEntity
 import com.example.platform.AndroidCustomizationBridge
 import com.example.platform.DeviceCapabilities
+import com.example.platform.ImportedAudioSlot
 import com.example.platform.ProceduralSpec
 import com.example.platform.SoundHapticsEngine
+import com.example.platform.SoundPackEngine
 import com.example.platform.SoundscapeProfile
 import com.example.platform.ThemeBundleImportResult
 import com.example.platform.ThemeBundleMetadata
@@ -52,6 +57,7 @@ data class StudioUiState(
     val widgets: List<WidgetPresetEntity> = emptyList(),
     val appProfiles: List<AppProfileEntity> = emptyList(),
     val windowsPresets: List<WindowsPresetEntity> = emptyList(),
+    val soundPacks: List<SoundPackEntity> = emptyList(),
     val isApplyingWallpaper: Boolean = false,
     val isPackingBundle: Boolean = false
 ) {
@@ -84,6 +90,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         repository.widgets,
         repository.appProfiles,
         repository.windowsPresets,
+        repository.soundPacks,
         _isApplyingWallpaper,
         _isPackingBundle
     ) { values ->
@@ -96,8 +103,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             widgets = values[4] as List<WidgetPresetEntity>,
             appProfiles = values[5] as List<AppProfileEntity>,
             windowsPresets = values[6] as List<WindowsPresetEntity>,
-            isApplyingWallpaper = values[7] as Boolean,
-            isPackingBundle = values[8] as Boolean
+            soundPacks = values[7] as List<SoundPackEntity>,
+            isApplyingWallpaper = values[8] as Boolean,
+            isPackingBundle = values[9] as Boolean
         )
     }.stateIn(
         scope = viewModelScope,
@@ -257,7 +265,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         selectedThemes: List<ThemePackageEntity>,
         bundleName: String,
         author: String,
-        notes: String
+        notes: String,
+        selectedSoundPack: SoundPackEntity? = null
     ) {
         if (selectedThemes.isEmpty()) {
             emitMessage("Select at least one theme to bundle into a ZIP.")
@@ -265,6 +274,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             _isPackingBundle.value = true
+            val allPacks = uiState.value.soundPacks
+            val linkedPackIds = selectedThemes.mapNotNull { it.soundPackId.takeIf(String::isNotBlank) }.toSet()
+            val attachedPacks = buildList {
+                if (selectedSoundPack != null) add(selectedSoundPack)
+                allPacks.filter { it.id in linkedPackIds }.forEach { add(it) }
+            }.distinctBy { it.id }
+
             val result = ThemeBundleZipEngine.exportAndShareBundleZip(
                 context = getApplication(),
                 themes = selectedThemes,
@@ -272,7 +288,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     bundleName = bundleName,
                     author = author,
                     notes = notes
-                )
+                ),
+                attachedSoundPacks = attachedPacks
             )
             _isPackingBundle.value = false
             result.onSuccess { emitMessage(it) }
@@ -290,6 +307,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (result is ThemeBundleImportResult.Success) {
                 result.importedThemes.forEach { theme ->
                     repository.saveTheme(theme)
+                }
+                if (result.importedSoundPacks.isNotEmpty()) {
+                    repository.saveSoundPacks(result.importedSoundPacks)
                 }
                 result.importedThemes.firstOrNull()?.let { repository.applyTheme(it) }
                 emitMessage(result.summary)
@@ -576,6 +596,88 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             repository.setSoundHapticsConfig(soundProfile, hapticPattern, hapticsEnabled)
             emitMessage("Soundscape set to $soundProfile (${hapticPattern.label})")
+        }
+    }
+
+    // Custom Sound Pack Generator
+    fun previewSynthSoundSlot(
+        preset: SoundSynthPreset,
+        slot: SoundSlot,
+        pitchMultiplier: Float,
+        decaySpeed: Float
+    ) {
+        viewModelScope.launch {
+            SoundPackEngine.playSynthPreview(preset, slot, pitchMultiplier, decaySpeed)
+        }
+    }
+
+    fun previewSoundFile(filePath: String) {
+        viewModelScope.launch {
+            SoundPackEngine.playAudioFile(filePath)
+                .onFailure { emitMessage("Audio preview failed: ${it.localizedMessage ?: "Unavailable"}") }
+        }
+    }
+
+    fun importSlotAudioFile(
+        slot: SoundSlot,
+        uri: Uri,
+        onImported: (ImportedAudioSlot) -> Unit
+    ) {
+        viewModelScope.launch {
+            SoundPackEngine.importAudioUriToStaging(getApplication(), slot, uri)
+                .onSuccess { imported ->
+                    onImported(imported)
+                    emitMessage("Loaded ${imported.displayLabel} into ${slot.label}")
+                }
+                .onFailure { err ->
+                    emitMessage(err.localizedMessage ?: "Could not import audio file")
+                }
+        }
+    }
+
+    fun saveCustomSoundPack(
+        packName: String,
+        preset: SoundSynthPreset,
+        pitchMultiplier: Float,
+        decaySpeed: Float,
+        importedNotif: ImportedAudioSlot?,
+        importedRingtone: ImportedAudioSlot?,
+        importedClick: ImportedAudioSlot?,
+        onSaved: (SoundPackEntity) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            SoundPackEngine.buildAndPersistSoundPackFiles(
+                context = getApplication(),
+                packName = packName,
+                preset = preset,
+                pitchMultiplier = pitchMultiplier,
+                decaySpeed = decaySpeed,
+                importedNotif = importedNotif,
+                importedRingtone = importedRingtone,
+                importedClick = importedClick
+            ).onSuccess { pack ->
+                repository.saveSoundPack(pack)
+                emitMessage("Saved sound pack \"${pack.name}\" (Notification, Ringtone & UI Click)")
+                onSaved(pack)
+            }.onFailure { err ->
+                emitMessage("Sound pack build failed: ${err.localizedMessage ?: "Error"}")
+            }
+        }
+    }
+
+    fun exportStandaloneSoundPackZip(pack: SoundPackEntity) {
+        viewModelScope.launch {
+            SoundPackEngine.exportStandaloneSoundPackZip(getApplication(), pack)
+                .onSuccess { emitMessage(it) }
+                .onFailure { emitMessage("Sound pack export failed: ${it.localizedMessage}") }
+        }
+    }
+
+    fun deleteSoundPack(pack: SoundPackEntity) {
+        viewModelScope.launch {
+            SoundPackEngine.deletePackFiles(getApplication(), pack.id)
+            repository.deleteSoundPack(pack.id)
+            emitMessage("Deleted sound pack \"${pack.name}\"")
         }
     }
 }

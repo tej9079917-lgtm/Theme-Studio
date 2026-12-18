@@ -47,6 +47,11 @@ object ThemePackageCodec {
                 put("widgetPresetId", theme.widgetPresetId)
                 put("fontPairing", theme.fontPairing)
                 put("soundProfile", theme.soundProfile)
+                put("soundPackId", theme.soundPackId)
+            })
+            put("liquidGlass", JSONObject().apply {
+                put("blurIntensity", theme.glassBlurIntensity.coerceIn(0f, 1f).toDouble())
+                put("frostedOpacity", theme.glassOpacity.coerceIn(0.25f, 0.95f).toDouble())
             })
             put("compatibilityNotes", theme.compatibilityNotes)
             put("installSteps", theme.installSteps)
@@ -109,6 +114,11 @@ object ThemePackageCodec {
                 FontPairing.valueOf(components?.optString("fontPairing") ?: FontPairing.STUDIO_DEFAULT.name).name
             }.getOrDefault(FontPairing.STUDIO_DEFAULT.name)
 
+            val glassObj = obj.optJSONObject("liquidGlass")
+            val safeBlur = (glassObj?.optDouble("blurIntensity", 0.55) ?: 0.55).toFloat().coerceIn(0f, 1f)
+            val safeOpacity = (glassObj?.optDouble("frostedOpacity", 0.72) ?: 0.72).toFloat().coerceIn(0.25f, 0.95f)
+            val safeSoundPackId = components?.optString("soundPackId", "")?.take(64).orEmpty()
+
             val theme = ThemePackageEntity(
                 id = "imported_${UUID.randomUUID().toString().take(8)}",
                 name = name,
@@ -131,7 +141,10 @@ object ThemePackageCodec {
                 installSteps = obj.optString("installSteps", "Tap Apply to activate immediately.").take(240),
                 isDownloaded = true,
                 isCustom = true,
-                version = obj.optString("version", "1.0.0").take(16)
+                version = obj.optString("version", "1.0.0").take(16),
+                glassBlurIntensity = safeBlur,
+                glassOpacity = safeOpacity,
+                soundPackId = safeSoundPackId
             )
             PackageImportResult.Success(
                 theme = theme,

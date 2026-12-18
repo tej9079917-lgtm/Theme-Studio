@@ -113,11 +113,12 @@ fun GlassCard(
     val scheme = MaterialTheme.colorScheme
     val glass = LocalLiquidGlass.current
 
+    val combinedOpacity = ((glass.frostedOpacity * 0.75f) + (glass.intensity * 0.25f)).coerceIn(0.25f, 0.95f)
     val baseAlpha = when {
-        glass.isAmoled -> 0.52f * glass.intensity
-        glass.isDark -> 0.62f * glass.intensity
-        else -> 0.80f * (0.55f + 0.45f * glass.intensity)
-    }.coerceIn(0.32f, 0.94f)
+        glass.isAmoled -> (combinedOpacity * 0.78f).coerceIn(0.24f, 0.88f)
+        glass.isDark -> (combinedOpacity * 0.92f).coerceIn(0.26f, 0.94f)
+        else -> (0.48f + combinedOpacity * 0.48f).coerceIn(0.36f, 0.96f)
+    }
 
     val containerColor = if (accentTint != null) {
         scheme.surfaceContainer.copy(alpha = baseAlpha)
@@ -125,15 +126,16 @@ fun GlassCard(
         scheme.surfaceContainerHigh.copy(alpha = baseAlpha)
     }
 
+    val frostRimBoost = 0.72f + (glass.blurIntensity * 0.48f)
     val specularTop = if (glass.isDark) {
-        Color.White.copy(alpha = 0.16f * glass.intensity)
+        Color.White.copy(alpha = (0.15f * glass.intensity * frostRimBoost).coerceIn(0.08f, 0.36f))
     } else {
-        Color.White.copy(alpha = 0.85f)
+        Color.White.copy(alpha = (0.72f + glass.blurIntensity * 0.24f).coerceIn(0.65f, 0.96f))
     }
     val specularBottom = if (glass.isDark) {
-        (accentTint ?: scheme.primary).copy(alpha = 0.14f)
+        (accentTint ?: scheme.primary).copy(alpha = (0.12f + glass.blurIntensity * 0.14f).coerceIn(0.10f, 0.30f))
     } else {
-        scheme.outlineVariant.copy(alpha = 0.65f)
+        scheme.outlineVariant.copy(alpha = (0.50f + glass.blurIntensity * 0.25f).coerceIn(0.45f, 0.80f))
     }
 
     val cardModifier = if (onClick != null) {
@@ -146,9 +148,9 @@ fun GlassCard(
         modifier = cardModifier,
         shape = shape,
         color = containerColor,
-        tonalElevation = if (glass.isAmoled) 0.dp else 2.dp,
+        tonalElevation = if (glass.isAmoled) 0.dp else (1.dp + (glass.blurIntensity * 3f).dp),
         border = BorderStroke(
-            width = 1.dp,
+            width = (0.9f + glass.blurIntensity * 0.5f).dp,
             brush = Brush.linearGradient(listOf(specularTop, specularBottom))
         )
     ) {

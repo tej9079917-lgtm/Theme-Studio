@@ -17,6 +17,9 @@ import androidx.core.content.FileProvider
 import com.example.data.local.PackageImportResult
 import com.example.data.local.ThemePackageCodec
 import com.example.data.model.IconShape
+import com.example.data.model.SoundPackEntity
+import com.example.data.model.SoundSlot
+import com.example.data.model.SoundSynthPreset
 import com.example.data.model.ThemePackageEntity
 import com.example.ui.components.buildAndroidIconPath
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +46,7 @@ sealed interface ThemeBundleImportResult {
     data class Success(
         val bundleName: String,
         val importedThemes: List<ThemePackageEntity>,
+        val importedSoundPacks: List<SoundPackEntity> = emptyList(),
         val skippedCount: Int,
         val summary: String
     ) : ThemeBundleImportResult
@@ -54,14 +58,16 @@ object ThemeBundleZipEngine {
 
     private const val BUNDLE_FORMAT_ID = "universal-theme-studio-bundle"
     private const val BUNDLE_SCHEMA_VERSION = 1
-    private const val MAX_ZIP_ENTRIES = 60
+    private const val MAX_ZIP_ENTRIES = 100
     private const val MAX_JSON_ENTRY_BYTES = 64_000
-    private const val MAX_TOTAL_READ_BYTES = 12 * 1024 * 1024
+    private const val MAX_AUDIO_ENTRY_BYTES = 8 * 1024 * 1024
+    private const val MAX_TOTAL_READ_BYTES = 28 * 1024 * 1024
 
     suspend fun exportAndShareBundleZip(
         context: Context,
         themes: List<ThemePackageEntity>,
-        metadata: ThemeBundleMetadata
+        metadata: ThemeBundleMetadata,
+        attachedSoundPacks: List<SoundPackEntity> = emptyList()
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             require(themes.isNotEmpty()) { "Select at least one theme to bundle." }
@@ -121,6 +127,63 @@ object ThemeBundleZipEngine {
                                 put("secondary", theme.secondaryHex)
                                 put("tertiary", theme.tertiaryHex)
                             })
+                            put("liquidGlass", JSONObject().apply {
+                                put("blurIntensity", theme.glassBlurIntensity.coerceIn(0f, 1f).toDouble())
+                                put("frostedOpacity", theme.glassOpacity.coerceIn(0.25f, 0.95f).toDouble())
+                            })
+                            if (theme.soundPackId.isNotBlank()) {
+                                put("soundPackId", theme.soundPackId)
+                            }
+                        }
+                    )
+                }
+
+                // 3b. Write attached Custom Sound Packs (notification, ringtone, ui_click + sound_manifest.json)
+                val manifestSoundPacks = JSONArray()
+                val uniqueSoundPacks = attachedSoundPacks.distinctBy { it.id }
+                uniqueSoundPacks.forEachIndexed { idx, pack ->
+                    val folderSlug = String.format(Locale.US, "%02d_%s", idx + 1, slugify(pack.name).ifBlank { "sound_pack" })
+                    val basePath = "sounds/$folderSlug"
+
+                    val (notifName, notifBytes) = SoundPackEngine.resolveSlotBytesForExport(pack, SoundSlot.NOTIFICATION)
+                    val (ringName, ringBytes) = SoundPackEngine.resolveSlotBytesForExport(pack, SoundSlot.RINGTONE)
+                    val (clickName, clickBytes) = SoundPackEngine.resolveSlotBytesForExport(pack, SoundSlot.UI_CLICK)
+
+                    val notifEntry = "$basePath/$notifName"
+                    val ringEntry = "$basePath/$ringName"
+                    val clickEntry = "$basePath/$clickName"
+                    val soundManifestEntry = "$basePath/sound_manifest.json"
+
+                    zos.putNextEntry(ZipEntry(notifEntry))
+                    zos.write(notifBytes)
+                    zos.closeEntry()
+
+                    zos.putNextEntry(ZipEntry(ringEntry))
+                    zos.write(ringBytes)
+                    zos.closeEntry()
+
+                    zos.putNextEntry(ZipEntry(clickEntry))
+                    zos.write(clickBytes)
+                    zos.closeEntry()
+
+                    val soundManifest = SoundPackEngine.buildSoundManifestJson(
+                        pack = pack,
+                        notifFileName = notifName,
+                        ringtoneFileName = ringName,
+                        uiClickFileName = clickName
+                    )
+                    zos.putNextEntry(ZipEntry(soundManifestEntry))
+                    zos.write(soundManifest.toString(2).toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+
+                    manifestSoundPacks.put(
+                        JSONObject().apply {
+                            put("id", pack.id)
+                            put("name", pack.name)
+                            put("manifestPath", soundManifestEntry)
+                            put("notificationPath", notifEntry)
+                            put("ringtonePath", ringEntry)
+                            put("uiClickPath", clickEntry)
                         }
                     )
                 }
@@ -134,7 +197,9 @@ object ThemeBundleZipEngine {
                     put("notes", cleanNotes)
                     put("exportedAtUtc", timestampUtc)
                     put("themeCount", themes.size)
+                    put("soundPackCount", uniqueSoundPacks.size)
                     put("themes", manifestThemes)
+                    put("soundPacks", manifestSoundPacks)
                 }.toString(2)
 
                 zos.putNextEntry(ZipEntry("manifest.json"))
@@ -144,13 +209,18 @@ object ThemeBundleZipEngine {
 
             // Launch native Android Share Sheet via FileProvider
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", zipFile)
+            val soundCountNote = if (attachedSoundPacks.isNotEmpty()) {
+                " + ${attachedSoundPacks.distinctBy { it.id }.size} custom sound pack(s)"
+            } else {
+                ""
+            }
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/zip"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, "$cleanBundleName (${themes.size} themes)")
+                putExtra(Intent.EXTRA_SUBJECT, "$cleanBundleName (${themes.size} themes$soundCountNote)")
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "Universal Theme Studio Bundle: $cleanBundleName — ${themes.size} themes with PNG preview thumbnails & manifest.json."
+                    "Universal Theme Studio Bundle: $cleanBundleName — ${themes.size} themes with PNG previews$soundCountNote & manifest.json."
                 )
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
@@ -159,7 +229,7 @@ object ThemeBundleZipEngine {
             }
             context.startActivity(chooser)
 
-            "Bundled ${themes.size} themes + PNG previews into ${zipFile.name}"
+            "Bundled ${themes.size} themes + PNG previews$soundCountNote into ${zipFile.name}"
         }
     }
 
@@ -173,9 +243,12 @@ object ThemeBundleZipEngine {
 
             var bundleName = "Imported ZIP Bundle"
             val importedThemes = mutableListOf<ThemePackageEntity>()
+            val extractedSoundManifests = mutableMapOf<String, JSONObject>()
+            val extractedSoundFiles = mutableMapOf<String, MutableMap<String, File>>()
             var skippedCount = 0
             var entryCount = 0
             var totalReadBytes = 0
+            val importSessionTag = java.util.UUID.randomUUID().toString().take(6)
 
             ZipInputStream(inputStream.buffered()).use { zis ->
                 var entry = zis.nextEntry
@@ -190,30 +263,59 @@ object ThemeBundleZipEngine {
                         return@withContext ThemeBundleImportResult.Error("Security scan blocked unsafe archive path: $name")
                     }
 
-                    val lower = name.lowercase(Locale.US)
+                    val normalized = name.replace('\\', '/')
+                    val lower = normalized.lowercase(Locale.US)
                     if (lower.endsWith(".dex") || lower.endsWith(".so") || lower.endsWith(".jar") || lower.endsWith(".apk") || lower.endsWith(".exe")) {
                         return@withContext ThemeBundleImportResult.Error("Security scan blocked executable file inside ZIP: $name")
                     }
 
-                    if (!entry.isDirectory && (lower == "manifest.json" || lower.endsWith(".uts.json") || lower.endsWith(".json"))) {
-                        val bytes = readBoundedBytes(zis, MAX_JSON_ENTRY_BYTES)
-                        totalReadBytes += bytes.size
-                        if (totalReadBytes > MAX_TOTAL_READ_BYTES) {
-                            return@withContext ThemeBundleImportResult.Error("ZIP rejected: exceeds maximum safe size.")
-                        }
-                        val text = bytes.toString(Charsets.UTF_8)
-                        if (lower == "manifest.json") {
-                            runCatching {
-                                val obj = JSONObject(text)
-                                val parsedName = obj.optString("bundleName", "").trim()
-                                if (parsedName.isNotBlank()) {
-                                    bundleName = parsedName.take(48)
+                    if (!entry.isDirectory) {
+                        val ext = lower.substringAfterLast('.', "")
+                        when {
+                            lower == "manifest.json" || lower.endsWith(".uts.json") || lower.endsWith("sound_manifest.json") || lower.endsWith(".json") -> {
+                                val bytes = readBoundedBytes(zis, MAX_JSON_ENTRY_BYTES)
+                                totalReadBytes += bytes.size
+                                if (totalReadBytes > MAX_TOTAL_READ_BYTES) {
+                                    return@withContext ThemeBundleImportResult.Error("ZIP rejected: exceeds maximum safe size.")
+                                }
+                                val text = bytes.toString(Charsets.UTF_8)
+                                when {
+                                    lower == "manifest.json" -> {
+                                        runCatching {
+                                            val obj = JSONObject(text)
+                                            val parsedName = obj.optString("bundleName", "").trim()
+                                            if (parsedName.isNotBlank()) {
+                                                bundleName = parsedName.take(48)
+                                            }
+                                        }
+                                    }
+                                    lower.endsWith("sound_manifest.json") -> {
+                                        val folderKey = normalized.substringBeforeLast('/', "root")
+                                        runCatching {
+                                            extractedSoundManifests[folderKey] = JSONObject(text)
+                                        }
+                                    }
+                                    lower.endsWith(".uts.json") || lower.startsWith("themes/") -> {
+                                        when (val parsed = ThemePackageCodec.validateAndImportThemeJson(text)) {
+                                            is PackageImportResult.Success -> importedThemes.add(parsed.theme)
+                                            is PackageImportResult.Error -> skippedCount++
+                                        }
+                                    }
                                 }
                             }
-                        } else if (lower.endsWith(".uts.json") || lower.startsWith("themes/")) {
-                            when (val parsed = ThemePackageCodec.validateAndImportThemeJson(text)) {
-                                is PackageImportResult.Success -> importedThemes.add(parsed.theme)
-                                is PackageImportResult.Error -> skippedCount++
+                            lower.startsWith("sounds/") && SoundPackEngine.isAllowedAudioExtension(ext) -> {
+                                val bytes = readBoundedBytes(zis, MAX_AUDIO_ENTRY_BYTES)
+                                totalReadBytes += bytes.size
+                                if (totalReadBytes > MAX_TOTAL_READ_BYTES) {
+                                    return@withContext ThemeBundleImportResult.Error("ZIP rejected: audio archive exceeds 28 MB safety cap.")
+                                }
+                                val folderKey = normalized.substringBeforeLast('/', "sounds/default")
+                                val fileName = normalized.substringAfterLast('/')
+                                val safeFolderSlug = "imp_${importSessionTag}_${slugify(folderKey).take(20)}"
+                                val outDir = File(SoundPackEngine.soundPacksRootDir(context), safeFolderSlug).apply { mkdirs() }
+                                val outFile = File(outDir, fileName)
+                                outFile.writeBytes(bytes)
+                                extractedSoundFiles.getOrPut(folderKey) { mutableMapOf() }[fileName.lowercase(Locale.US)] = outFile
                             }
                         }
                     }
@@ -223,15 +325,67 @@ object ThemeBundleZipEngine {
                 }
             }
 
-            if (importedThemes.isEmpty()) {
+            // Reconstruct imported SoundPackEntity records
+            val importedSoundPacks = mutableListOf<SoundPackEntity>()
+            val soundFolderKeys = (extractedSoundManifests.keys + extractedSoundFiles.keys).distinct()
+            soundFolderKeys.forEachIndexed { idx, folderKey ->
+                val manifest = extractedSoundManifests[folderKey]
+                val filesMap = extractedSoundFiles[folderKey].orEmpty()
+                if (manifest != null || filesMap.isNotEmpty()) {
+                    val slotsObj = manifest?.optJSONObject("slots")
+                    val notifSlot = slotsObj?.optJSONObject("notification")
+                    val ringSlot = slotsObj?.optJSONObject("ringtone")
+                    val clickSlot = slotsObj?.optJSONObject("uiClick")
+
+                    fun findFile(preferredName: String?, stemPrefix: String): File? {
+                        preferredName?.lowercase(Locale.US)?.let { filesMap[it] }?.let { return it }
+                        return filesMap.entries.firstOrNull { it.key.startsWith(stemPrefix) }?.value
+                    }
+
+                    val notifFile = findFile(notifSlot?.optString("file"), "notification")
+                    val ringFile = findFile(ringSlot?.optString("file"), "ringtone")
+                    val clickFile = findFile(clickSlot?.optString("file"), "ui_click")
+
+                    val rawPreset = manifest?.optString("synthPreset", SoundSynthPreset.CRYSTAL_GLASS.name)
+                    val safePreset = runCatching { SoundSynthPreset.valueOf(rawPreset ?: "") }
+                        .getOrDefault(SoundSynthPreset.CRYSTAL_GLASS)
+
+                    importedSoundPacks.add(
+                        SoundPackEntity(
+                            id = "sp_imp_${importSessionTag}_${idx + 1}",
+                            name = manifest?.optString("name", "Imported Sound Pack")?.take(40)
+                                ?.ifBlank { "Imported Sound Pack" } ?: "Imported Sound Pack",
+                            creator = manifest?.optString("creator", "Imported Bundle")?.take(32) ?: "Imported Bundle",
+                            synthPreset = safePreset.name,
+                            pitchMultiplier = (manifest?.optDouble("pitchMultiplier", 1.0) ?: 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                            decaySpeed = (manifest?.optDouble("decaySpeed", 1.0) ?: 1.0).toFloat().coerceIn(0.5f, 1.8f),
+                            notificationPath = notifFile?.absolutePath.orEmpty(),
+                            notificationSource = notifSlot?.optString("source", notifFile?.name ?: "Imported")?.take(36) ?: "Imported",
+                            ringtonePath = ringFile?.absolutePath.orEmpty(),
+                            ringtoneSource = ringSlot?.optString("source", ringFile?.name ?: "Imported")?.take(36) ?: "Imported",
+                            uiClickPath = clickFile?.absolutePath.orEmpty(),
+                            uiClickSource = clickSlot?.optString("source", clickFile?.name ?: "Imported")?.take(36) ?: "Imported"
+                        )
+                    )
+                }
+            }
+
+            if (importedThemes.isEmpty() && importedSoundPacks.isEmpty()) {
                 return@withContext ThemeBundleImportResult.Error(
-                    "No valid Universal Theme Studio packages (*.uts.json) were found inside this ZIP."
+                    "No valid Universal Theme Studio packages (*.uts.json) or sound packs were found inside this ZIP."
                 )
             }
 
             val summary = buildString {
-                append("Imported ${importedThemes.size} theme")
-                if (importedThemes.size != 1) append("s")
+                if (importedThemes.isNotEmpty()) {
+                    append("Imported ${importedThemes.size} theme")
+                    if (importedThemes.size != 1) append("s")
+                }
+                if (importedSoundPacks.isNotEmpty()) {
+                    if (isNotEmpty()) append(" + ")
+                    append("${importedSoundPacks.size} sound pack")
+                    if (importedSoundPacks.size != 1) append("s")
+                }
                 append(" from \"$bundleName\"")
                 if (skippedCount > 0) append(" ($skippedCount invalid skipped)")
             }
@@ -239,6 +393,7 @@ object ThemeBundleZipEngine {
             ThemeBundleImportResult.Success(
                 bundleName = bundleName,
                 importedThemes = importedThemes,
+                importedSoundPacks = importedSoundPacks,
                 skippedCount = skippedCount,
                 summary = summary
             )

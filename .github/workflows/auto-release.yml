@@ -15,15 +15,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-release:
-    name: Build Installable APK & Update Latest Release
+  build-android:
+    name: Build Installable Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -66,23 +64,95 @@ jobs:
       - name: Build installable Android APK
         run: ./gradlew :app:assembleDebug --no-daemon
 
-      - name: Prepare release APK asset
+      - name: Stage Android APK asset
         run: |
-          mkdir -p release-assets
+          mkdir -p release-assets/android
           APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "${APK_SOURCE}" ]; then
             echo "Error: Expected APK not found at ${APK_SOURCE}"
             exit 1
           fi
-          cp "${APK_SOURCE}" "release-assets/UniversalThemeStudio-latest.apk"
-          ls -lh "release-assets/UniversalThemeStudio-latest.apk"
+          cp "${APK_SOURCE}" "release-assets/android/UniversalThemeStudio-latest.apk"
+          ls -lh "release-assets/android/UniversalThemeStudio-latest.apk"
 
-      - name: Archive APK as workflow artifact
+      - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: UniversalThemeStudio-build-${{ github.run_number }}
-          path: release-assets/UniversalThemeStudio-latest.apk
+          name: android-apk
+          path: release-assets/android/UniversalThemeStudio-latest.apk
           retention-days: 14
+
+  build-windows:
+    name: Build Windows 10/11 Companion EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish self-contained Windows x64 EXE
+        run: |
+          dotnet publish windows-companion/UniversalThemeStudio.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o release-assets/windows-out
+
+      - name: Stage Windows EXE asset
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets/windows | Out-Null
+          $exeSource = "release-assets/windows-out/UniversalThemeStudio-Windows-x64.exe"
+          if (-not (Test-Path $exeSource)) {
+            Write-Error "Expected Windows EXE not found at $exeSource"
+            exit 1
+          }
+          Copy-Item $exeSource "release-assets/windows/UniversalThemeStudio-Windows-x64.exe"
+          Get-Item "release-assets/windows/UniversalThemeStudio-Windows-x64.exe" | Format-List Name, Length
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: release-assets/windows/UniversalThemeStudio-Windows-x64.exe
+          retention-days: 14
+
+  publish-release:
+    name: Publish Rolling Latest Release (APK + EXE)
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Android APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: Download Windows EXE artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: release-assets
+
+      - name: Verify dual-platform assets
+        run: |
+          ls -lh release-assets/
+          test -f release-assets/UniversalThemeStudio-latest.apk
+          test -f release-assets/UniversalThemeStudio-Windows-x64.exe
 
       - name: Publish rolling Latest GitHub Release
         env:
@@ -91,29 +161,34 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # Move the rolling 'latest' tag to this commit
           git tag -f latest "${GITHUB_SHA}"
           git push -f origin refs/tags/latest
 
           SHORT_SHA="$(git rev-parse --short HEAD)"
           COMMIT_MSG="$(git log -1 --pretty=%s)"
           BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
-          RELEASE_TITLE="Universal Theme Studio (Latest Build #${GITHUB_RUN_NUMBER})"
+          RELEASE_TITLE="Universal Theme Studio — Android & Windows (Build #${GITHUB_RUN_NUMBER})"
 
           cat <<EOF > release-notes.md
           ## Universal Theme Studio — Latest Build #${GITHUB_RUN_NUMBER}
 
-          This rolling release updates automatically whenever changes are pushed to the repository.
+          This rolling release updates automatically for **both Android and Windows** whenever changes are pushed to the repository.
 
           - **Latest Change:** ${COMMIT_MSG}
           - **Commit:** \`${SHORT_SHA}\`
           - **Built At:** ${BUILD_TIME}
-          - **APK File:** \`UniversalThemeStudio-latest.apk\`
+          - **Android App:** \`UniversalThemeStudio-latest.apk\`
+          - **Windows Companion:** \`UniversalThemeStudio-Windows-x64.exe\`
 
-          ### How to Install on Your Android Phone
-          1. Open this **Releases** page on your Android device and tap **UniversalThemeStudio-latest.apk** below to download it.
-          2. Open the downloaded file from your browser or **Files** app.
-          3. If prompted the first time, allow **Install unknown apps** for your browser/Files app, then tap **Install** (or **Update**).
+          ### How to Install on Android
+          1. Open this **Releases** page on your phone and download **UniversalThemeStudio-latest.apk**.
+          2. Tap the downloaded APK in your browser or **Files** app.
+          3. Allow **Install unknown apps** if prompted the first time, then tap **Install** (or **Update**).
+
+          ### How to Run on Windows 10 / 11
+          1. Download **UniversalThemeStudio-Windows-x64.exe** on your Windows PC (self-contained single-file app — no runtime installation required).
+          2. Double-click to launch (if Windows SmartScreen shows a warning for unsigned indie builds, click **More info** → **Run anyway**).
+          3. Drag & drop or open any \`.uts-bundle.zip\`, \`.uts.json\`, or \`.theme\` file exported from your phone to preview thumbnails, audition bundled WAV sound packs, and apply directly to Windows 10/11!
           EOF
 
           if gh release view latest > /dev/null 2>&1; then
@@ -122,9 +197,14 @@ jobs:
               --title "${RELEASE_TITLE}" \
               --notes-file release-notes.md \
               --latest
-            gh release upload latest release-assets/UniversalThemeStudio-latest.apk --clobber
+            gh release upload latest \
+              release-assets/UniversalThemeStudio-latest.apk \
+              release-assets/UniversalThemeStudio-Windows-x64.exe \
+              --clobber
           else
-            gh release create latest release-assets/UniversalThemeStudio-latest.apk \
+            gh release create latest \
+              release-assets/UniversalThemeStudio-latest.apk \
+              release-assets/UniversalThemeStudio-Windows-x64.exe \
               --target "${GITHUB_SHA}" \
               --title "${RELEASE_TITLE}" \
               --notes-file release-notes.md \

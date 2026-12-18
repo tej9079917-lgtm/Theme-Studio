@@ -42,10 +42,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import android.net.Uri
 import com.example.data.local.StudioPreferences
 import com.example.data.model.HapticPattern
+import com.example.data.model.SoundPackEntity
+import com.example.data.model.SoundSlot
+import com.example.data.model.SoundSynthPreset
 import com.example.data.model.ThemeCategory
 import com.example.data.model.ThemePackageEntity
+import com.example.platform.ImportedAudioSlot
 import com.example.platform.SoundHapticsEngine
 import com.example.platform.SoundscapeProfile
 import com.example.ui.components.GlassCard
@@ -260,9 +265,16 @@ private fun IngredientToggleRow(
 @Composable
 fun SoundHapticsScreen(
     prefs: StudioPreferences,
+    soundPacks: List<SoundPackEntity>,
     onPreviewSound: (SoundscapeProfile, HapticPattern) -> Unit,
     onPreviewHaptic: (HapticPattern) -> Unit,
     onSaveSoundHaptics: (String, HapticPattern, Boolean) -> Unit,
+    onPreviewSynthSlot: (SoundSynthPreset, SoundSlot, Float, Float) -> Unit,
+    onPreviewSoundFile: (String) -> Unit,
+    onImportSlotAudio: (SoundSlot, Uri, (ImportedAudioSlot) -> Unit) -> Unit,
+    onSaveCustomSoundPack: (String, SoundSynthPreset, Float, Float, ImportedAudioSlot?, ImportedAudioSlot?, ImportedAudioSlot?, () -> Unit) -> Unit,
+    onExportSoundPackZip: (SoundPackEntity) -> Unit,
+    onDeleteSoundPack: (SoundPackEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedSound by remember(prefs.activeSoundProfile) { mutableStateOf(prefs.activeSoundProfile) }
@@ -278,9 +290,36 @@ fun SoundHapticsScreen(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Soundscape & Haptic Studio", style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "Audition real synthesized theme chimes and tactile Android vibration waveforms.",
+                    "Generate custom WAV sound packs (Notification, Ringtone & UI Click), import your own audio files, and audition tactile waveforms.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Custom Sound Pack Generator (Synth + Audio File Import)
+        item {
+            CustomSoundPackGeneratorCard(
+                onPreviewSynth = onPreviewSynthSlot,
+                onPreviewFile = onPreviewSoundFile,
+                onImportSlotUri = onImportSlotAudio,
+                onSaveSoundPack = onSaveCustomSoundPack
+            )
+        }
+
+        if (soundPacks.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "Saved Custom Sound Packs (${soundPacks.size})",
+                    subtitle = "Attachable in Theme Composer & Shareable ZIP Bundles"
+                )
+            }
+            items(soundPacks, key = { it.id }) { pack ->
+                SavedSoundPackItemCard(
+                    pack = pack,
+                    onPlayFile = onPreviewSoundFile,
+                    onExportZip = onExportSoundPackZip,
+                    onDelete = onDeleteSoundPack
                 )
             }
         }

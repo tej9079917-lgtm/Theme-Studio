@@ -3,6 +3,7 @@ package com.example.data.local
 import com.example.data.model.AppProfileEntity
 import com.example.data.model.FontPairing
 import com.example.data.model.IconPackEntity
+import com.example.data.model.SoundPackEntity
 import com.example.data.model.ThemeMode
 import com.example.data.model.ThemePackageEntity
 import com.example.data.model.WallpaperItemEntity
@@ -21,6 +22,7 @@ class StudioRepository(
     val widgets: Flow<List<WidgetPresetEntity>> = dao.observeWidgets()
     val appProfiles: Flow<List<AppProfileEntity>> = dao.observeAppProfiles()
     val windowsPresets: Flow<List<WindowsPresetEntity>> = dao.observeWindowsPresets()
+    val soundPacks: Flow<List<SoundPackEntity>> = dao.observeSoundPacks()
 
     suspend fun ensureSeeded() {
         dao.insertThemesIfMissing(SeedCatalog.defaultThemes)
@@ -90,4 +92,9 @@ class StudioRepository(
 
     suspend fun saveWindowsPreset(preset: WindowsPresetEntity) = dao.upsertWindowsPreset(preset)
     suspend fun deleteWindowsPreset(id: String) = dao.deleteWindowsPresetById(id)
+
+    suspend fun saveSoundPack(pack: SoundPackEntity) = dao.upsertSoundPack(pack)
+    suspend fun saveSoundPacks(packs: List<SoundPackEntity>) = dao.upsertSoundPacks(packs)
+    suspend fun getSoundPackById(id: String): SoundPackEntity? = dao.getSoundPackById(id)
+    suspend fun deleteSoundPack(id: String) = dao.deleteSoundPackById(id)
 }

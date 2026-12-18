@@ -16,11 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -47,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.SoundPackEntity
 import com.example.data.model.ThemePackageEntity
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassFilterChip
@@ -140,14 +143,18 @@ fun ThemeBundleZipCard(
 @Composable
 fun ThemeBundlePackerSheetContent(
     allThemes: List<ThemePackageEntity>,
+    soundPacks: List<SoundPackEntity> = emptyList(),
     isPacking: Boolean,
-    onExportBundle: (List<ThemePackageEntity>, String, String, String) -> Unit
+    onExportBundle: (List<ThemePackageEntity>, String, String, String, SoundPackEntity?) -> Unit
 ) {
     val customThemes = remember(allThemes) { allThemes.filter { it.isCustom } }
     var includeBuiltIn by remember(customThemes.isEmpty()) { mutableStateOf(customThemes.isEmpty()) }
     var bundleName by remember { mutableStateOf("My Studio Collection") }
     var author by remember { mutableStateOf("Studio Creator") }
     var notes by remember { mutableStateOf("") }
+    var selectedSoundPackId by remember(soundPacks.firstOrNull()?.id) {
+        mutableStateOf(soundPacks.firstOrNull()?.id.orEmpty())
+    }
 
     val displayedThemes = remember(allThemes, customThemes, includeBuiltIn) {
         if (includeBuiltIn) allThemes else customThemes
@@ -164,6 +171,9 @@ fun ThemeBundlePackerSheetContent(
 
     val selectedThemes = remember(allThemes, selectedIds) {
         allThemes.filter { it.id in selectedIds }
+    }
+    val selectedSoundPack = remember(soundPacks, selectedSoundPackId) {
+        soundPacks.find { it.id == selectedSoundPackId }
     }
 
     Column(
@@ -344,11 +354,36 @@ fun ThemeBundlePackerSheetContent(
             }
         }
 
+        // Optional Custom Sound Pack Attachment
+        if (soundPacks.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Include Custom Sound Pack Audio", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        GlassFilterChip(
+                            label = "None",
+                            selected = selectedSoundPackId.isBlank(),
+                            onClick = { selectedSoundPackId = "" }
+                        )
+                    }
+                    items(soundPacks, key = { "zip_sp_${it.id}" }) { sp ->
+                        GlassFilterChip(
+                            label = sp.name,
+                            selected = selectedSoundPackId == sp.id,
+                            onClick = { selectedSoundPackId = sp.id },
+                            leadingIcon = Icons.Rounded.AudioFile
+                        )
+                    }
+                }
+            }
+        }
+
         // Package Contents Summary Bar
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest
         ) {
+            val audioNote = if (selectedSoundPack != null) " + ${selectedSoundPack.name} audio" else ""
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -357,7 +392,7 @@ fun ThemeBundlePackerSheetContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${selectedThemes.size} theme(s) • ${selectedThemes.size} PNG previews + manifest.json",
+                    text = "${selectedThemes.size} theme(s) • ${selectedThemes.size} PNGs$audioNote + manifest.json",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
@@ -366,7 +401,7 @@ fun ThemeBundlePackerSheetContent(
         }
 
         Button(
-            onClick = { onExportBundle(selectedThemes, bundleName, author, notes) },
+            onClick = { onExportBundle(selectedThemes, bundleName, author, notes, selectedSoundPack) },
             enabled = selectedThemes.isNotEmpty() && !isPacking,
             modifier = Modifier
                 .fillMaxWidth()

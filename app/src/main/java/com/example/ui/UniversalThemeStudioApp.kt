@@ -389,9 +389,27 @@ fun UniversalThemeStudioApp(
                                 composable(StudioRoutes.SOUND_HAPTICS) {
                                     SoundHapticsScreen(
                                         prefs = uiState.preferences,
+                                        soundPacks = uiState.soundPacks,
                                         onPreviewSound = studioViewModel::previewSoundscape,
                                         onPreviewHaptic = studioViewModel::previewHaptic,
-                                        onSaveSoundHaptics = studioViewModel::saveSoundHapticsConfig
+                                        onSaveSoundHaptics = studioViewModel::saveSoundHapticsConfig,
+                                        onPreviewSynthSlot = studioViewModel::previewSynthSoundSlot,
+                                        onPreviewSoundFile = studioViewModel::previewSoundFile,
+                                        onImportSlotAudio = studioViewModel::importSlotAudioFile,
+                                        onSaveCustomSoundPack = { name, preset, pitch, decay, notif, ring, click, onDone ->
+                                            studioViewModel.saveCustomSoundPack(
+                                                packName = name,
+                                                preset = preset,
+                                                pitchMultiplier = pitch,
+                                                decaySpeed = decay,
+                                                importedNotif = notif,
+                                                importedRingtone = ring,
+                                                importedClick = click,
+                                                onSaved = { onDone() }
+                                            )
+                                        },
+                                        onExportSoundPackZip = studioViewModel::exportStandaloneSoundPackZip,
+                                        onDeleteSoundPack = studioViewModel::deleteSoundPack
                                     )
                                 }
                                 composable(StudioRoutes.ICONS) {
@@ -459,6 +477,7 @@ fun UniversalThemeStudioApp(
                                     CreationsComposerScreen(
                                         themes = uiState.themes,
                                         wallpapers = uiState.wallpapers,
+                                        soundPacks = uiState.soundPacks,
                                         isPackingBundle = uiState.isPackingBundle,
                                         onSaveCustomTheme = studioViewModel::saveCustomTheme,
                                         onDeleteCustomTheme = studioViewModel::deleteCustomTheme,

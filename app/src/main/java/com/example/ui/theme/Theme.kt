@@ -27,6 +27,8 @@ import java.util.Calendar
 
 data class LiquidGlassStyle(
     val intensity: Float = 0.72f,
+    val blurIntensity: Float = 0.55f,
+    val frostedOpacity: Float = 0.72f,
     val isDark: Boolean = true,
     val isAmoled: Boolean = false,
     val reducedMotion: Boolean = false
@@ -116,8 +118,13 @@ fun UniversalThemeStudioTheme(
         }
     }
 
+    val effectiveBlur = (activeTheme?.glassBlurIntensity ?: 0.55f).coerceIn(0f, 1f)
+    val effectiveOpacity = (activeTheme?.glassOpacity ?: prefs.glassIntensity).coerceIn(0.25f, 0.95f)
+
     val glassStyle = LiquidGlassStyle(
         intensity = prefs.glassIntensity,
+        blurIntensity = effectiveBlur,
+        frostedOpacity = effectiveOpacity,
         isDark = useDarkTheme,
         isAmoled = useAmoled,
         reducedMotion = prefs.reducedMotion

@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import com.example.data.model.AppProfileEntity
 import com.example.data.model.IconPackEntity
+import com.example.data.model.SoundPackEntity
 import com.example.data.model.ThemePackageEntity
 import com.example.data.model.WallpaperItemEntity
 import com.example.data.model.WidgetPresetEntity
@@ -127,4 +128,20 @@ interface StudioDao {
 
     @Query("DELETE FROM windows_presets WHERE id = :id")
     suspend fun deleteWindowsPresetById(id: String)
+
+    // Custom Sound Packs
+    @Query("SELECT * FROM sound_packs ORDER BY createdAt DESC")
+    fun observeSoundPacks(): Flow<List<SoundPackEntity>>
+
+    @Query("SELECT * FROM sound_packs WHERE id = :id LIMIT 1")
+    suspend fun getSoundPackById(id: String): SoundPackEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSoundPack(pack: SoundPackEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSoundPacks(packs: List<SoundPackEntity>)
+
+    @Query("DELETE FROM sound_packs WHERE id = :id")
+    suspend fun deleteSoundPackById(id: String)
 }

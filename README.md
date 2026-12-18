@@ -1,24 +1,20 @@
 # Universal Theme Studio
 
-An Android Material Design 3 + Liquid Glass personalization studio with automatic system light/dark/AMOLED theme sync, Material You dynamic color, Lock Screen & AOD studio, Live Procedural Wallpaper Maker, Theme Remix Lab, Soundscape & Haptics studio, Windows 10/11 `.theme` exporter, and Gemini AI Studio.
+A cross-platform Material Design 3 + Liquid Glass personalization studio for **Android** and **Windows 10/11**, featuring live Liquid Glass blur & frosted opacity controls, a Custom Sound Pack Generator (WAV synthesis + audio file import), Shareable Theme Bundle ZIP packaging with PNG thumbnails, custom adaptive icon shape presets, Lock Screen & AOD studio, Live Procedural Wallpaper Maker, Theme Remix Lab, and Gemini AI Studio.
 
-## Automatic GitHub Releases (No Manual Uploads Needed)
+## Automatic Dual-Platform GitHub Releases (Android `.apk` + Windows `.exe`)
 
-Every time you push changes to the `main` (or `master`) branch from AI Studio, GitHub Actions automatically:
+Every time you push changes to `main` (or `master`), GitHub Actions automatically builds and attaches both apps to your repository's rolling **Latest** GitHub Release:
 
-1. Compiles the latest Android app in the cloud.
-2. Packages an installable APK (`UniversalThemeStudio-latest.apk`) with consistent signing so updates install cleanly over previous versions.
-3. Updates your repository's single rolling **Latest** GitHub Release with fresh release notes and the newest APK.
+1. **`UniversalThemeStudio-latest.apk`** — Installable Android app signed consistently so updates install cleanly over previous versions.
+2. **`UniversalThemeStudio-Windows-x64.exe`** — Self-contained native Windows 10/11 GUI Companion (no runtime install needed) to open `.uts-bundle.zip`, `.uts.json`, and `.theme` exports, preview thumbnails, play bundled custom `.wav` sound packs, and apply themes directly to Windows.
 
-### How to Download & Install on Your Phone
+### How to Download & Install
 
-1. Push your changes to GitHub from AI Studio.
-2. Wait 2–4 minutes for the green checkmark in your repository's **Actions** tab.
-3. Open your repository's **Releases** page on your Android phone and tap **`UniversalThemeStudio-latest.apk`** to download and install.
+- **Android:** Open your repository's **Releases** page on your phone and tap **`UniversalThemeStudio-latest.apk`** to install.
+- **Windows 10/11:** Download **`UniversalThemeStudio-Windows-x64.exe`** from the same **Releases** page and double-click to launch (click **More info → Run anyway** if SmartScreen prompts for an unsigned build).
 
 ### Manual Rebuild Anytime
-
-You can also trigger a fresh release without pushing code:
 
 1. Open the **Actions** tab in your GitHub repository.
 2. Select **Auto Build & Update Latest GitHub Release**.

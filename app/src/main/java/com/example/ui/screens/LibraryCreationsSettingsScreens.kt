@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,6 +61,7 @@ import com.example.data.local.StudioPreferences
 import com.example.data.model.FontPairing
 import com.example.data.model.IconShape
 import com.example.data.model.IconStyle
+import com.example.data.model.SoundPackEntity
 import com.example.data.model.ThemeCategory
 import com.example.data.model.ThemeMode
 import com.example.data.model.ThemePackageEntity
@@ -68,6 +70,7 @@ import com.example.platform.ThemeBundleImportResult
 import com.example.ui.components.ColorSwatchButton
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassFilterChip
+import com.example.ui.components.LiquidGlassMaterialPanel
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.WallpaperCanvasArtwork
 import com.example.ui.theme.parseHexColor
@@ -174,6 +177,7 @@ fun DownloadsScreen(
 fun CreationsComposerScreen(
     themes: List<ThemePackageEntity>,
     wallpapers: List<WallpaperItemEntity>,
+    soundPacks: List<SoundPackEntity>,
     isPackingBundle: Boolean,
     onSaveCustomTheme: (ThemePackageEntity, Boolean) -> Unit,
     onDeleteCustomTheme: (ThemePackageEntity) -> Unit,
@@ -181,7 +185,7 @@ fun CreationsComposerScreen(
     onExportTheme: (ThemePackageEntity) -> Unit,
     onImportJson: (String) -> PackageImportResult,
     onExportFullBackup: () -> Unit,
-    onExportThemeBundle: (List<ThemePackageEntity>, String, String, String) -> Unit,
+    onExportThemeBundle: (List<ThemePackageEntity>, String, String, String, SoundPackEntity?) -> Unit,
     onImportThemeBundleZip: (Uri, (ThemeBundleImportResult) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -195,6 +199,9 @@ fun CreationsComposerScreen(
     var iconShape by remember { mutableStateOf(IconShape.SQUIRCLE) }
     var iconStyle by remember { mutableStateOf(IconStyle.GLASS) }
     var fontPairing by remember { mutableStateOf(FontPairing.STUDIO_DEFAULT) }
+    var glassBlurIntensity by remember { mutableFloatStateOf(0.58f) }
+    var glassOpacity by remember { mutableFloatStateOf(0.68f) }
+    var selectedSoundPackId by remember { mutableStateOf("") }
     var importFeedback by remember { mutableStateOf<String?>(null) }
     var zipStatusMessage by remember { mutableStateOf<String?>(null) }
     var showBundleSheet by remember { mutableStateOf(false) }
@@ -253,32 +260,20 @@ fun CreationsComposerScreen(
                 Text("Compose New Theme Package", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
 
-                // Live Preview Banner
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(110.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                ) {
-                    WallpaperCanvasArtwork(
-                        assetKey = selectedWallpaperKey,
-                        primaryHex = primaryHex,
-                        secondaryHex = secondaryHex,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(primaryHex, secondaryHex, tertiaryHex).forEach { hex ->
-                            Box(Modifier.size(20.dp).clip(CircleShape).background(parseHexColor(hex)))
-                        }
-                    }
-                }
+                // Interactive Liquid Glass Material Panel (Live Blur + Frosted Opacity Stage)
+                LiquidGlassMaterialPanel(
+                    previewTitle = name.ifBlank { "Custom Liquid Glass Theme" },
+                    wallpaperKey = selectedWallpaperKey,
+                    primaryHex = primaryHex,
+                    secondaryHex = secondaryHex,
+                    tertiaryHex = tertiaryHex,
+                    blurIntensity = glassBlurIntensity,
+                    frostedOpacity = glassOpacity,
+                    onBlurChange = { glassBlurIntensity = it },
+                    onOpacityChange = { glassOpacity = it }
+                )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(40) },
@@ -344,9 +339,32 @@ fun CreationsComposerScreen(
                     }
                 }
 
+                if (soundPacks.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text("Attach Custom Sound Pack (Bundled in ZIP)", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(6.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item {
+                            GlassFilterChip(
+                                label = "Default Chime",
+                                selected = selectedSoundPackId.isBlank(),
+                                onClick = { selectedSoundPackId = "" }
+                            )
+                        }
+                        items(soundPacks, key = { "comp_sp_${it.id}" }) { sp ->
+                            GlassFilterChip(
+                                label = sp.name,
+                                selected = selectedSoundPackId == sp.id,
+                                onClick = { selectedSoundPackId = sp.id }
+                            )
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
+                        val linkedPack = soundPacks.find { it.id == selectedSoundPackId }
                         val created = ThemePackageEntity(
                             id = "custom_${UUID.randomUUID().toString().take(8)}",
                             name = name.ifBlank { "Custom Studio Theme" },
@@ -364,11 +382,14 @@ fun CreationsComposerScreen(
                             iconStyle = iconStyle.name,
                             widgetPresetId = "widget_clock_glass",
                             fontPairing = fontPairing.name,
-                            soundProfile = "Studio Custom",
+                            soundProfile = linkedPack?.name ?: "Studio Custom",
                             compatibilityNotes = "Created locally with Universal Theme Studio Composer.",
-                            installSteps = "Tap Apply or Export .uts.json to share.",
+                            installSteps = "Tap Apply or Export .uts-bundle.zip to share.",
                             isDownloaded = true,
-                            isCustom = true
+                            isCustom = true,
+                            glassBlurIntensity = glassBlurIntensity,
+                            glassOpacity = glassOpacity,
+                            soundPackId = selectedSoundPackId
                         )
                         onSaveCustomTheme(created, true)
                         name = ""
@@ -471,6 +492,11 @@ fun CreationsComposerScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(theme.name, style = MaterialTheme.typography.titleMedium)
                             Text(theme.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = "Glass Blur ${(theme.glassBlurIntensity * 100).toInt()}% • Frost ${(theme.glassOpacity * 100).toInt()}% • ${theme.soundProfile}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                         IconButton(onClick = { onExportTheme(theme) }) {
                             Icon(Icons.Rounded.Share, contentDescription = "Export ${theme.name}")
@@ -495,10 +521,12 @@ fun CreationsComposerScreen(
         ) {
             ThemeBundlePackerSheetContent(
                 allThemes = themes,
+                soundPacks = soundPacks,
                 isPacking = isPackingBundle,
-                onExportBundle = { selected, bundleName, author, notes ->
-                    onExportThemeBundle(selected, bundleName, author, notes)
-                    zipStatusMessage = "Exporting ${selected.size} theme(s) into \"$bundleName\" ZIP..."
+                onExportBundle = { selected, bundleName, author, notes, soundPack ->
+                    onExportThemeBundle(selected, bundleName, author, notes, soundPack)
+                    val audioSuffix = if (soundPack != null) " + ${soundPack.name} audio" else ""
+                    zipStatusMessage = "Exporting ${selected.size} theme(s)$audioSuffix into \"$bundleName\" ZIP..."
                     showBundleSheet = false
                 }
             )
