@@ -1,0 +1,132 @@
+name: Auto Build & Update Latest GitHub Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    name: Build Installable APK & Update Latest Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          set +o pipefail
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Prepare signing keystore and Gradle wrapper
+        run: |
+          chmod +x ./gradlew
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+              echo "Decoded tracked debug.keystore.base64 for consistent app upgrades."
+            else
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated fallback debug.keystore."
+            fi
+          fi
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build installable Android APK
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Prepare release APK asset
+        run: |
+          mkdir -p release-assets
+          APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "${APK_SOURCE}" ]; then
+            echo "Error: Expected APK not found at ${APK_SOURCE}"
+            exit 1
+          fi
+          cp "${APK_SOURCE}" "release-assets/UniversalThemeStudio-latest.apk"
+          ls -lh "release-assets/UniversalThemeStudio-latest.apk"
+
+      - name: Archive APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UniversalThemeStudio-build-${{ github.run_number }}
+          path: release-assets/UniversalThemeStudio-latest.apk
+          retention-days: 14
+
+      - name: Publish rolling Latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Move the rolling 'latest' tag to this commit
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin refs/tags/latest
+
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          BUILD_TIME="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          RELEASE_TITLE="Universal Theme Studio (Latest Build #${GITHUB_RUN_NUMBER})"
+
+          cat <<EOF > release-notes.md
+          ## Universal Theme Studio — Latest Build #${GITHUB_RUN_NUMBER}
+
+          This rolling release updates automatically whenever changes are pushed to the repository.
+
+          - **Latest Change:** ${COMMIT_MSG}
+          - **Commit:** \`${SHORT_SHA}\`
+          - **Built At:** ${BUILD_TIME}
+          - **APK File:** \`UniversalThemeStudio-latest.apk\`
+
+          ### How to Install on Your Android Phone
+          1. Open this **Releases** page on your Android device and tap **UniversalThemeStudio-latest.apk** below to download it.
+          2. Open the downloaded file from your browser or **Files** app.
+          3. If prompted the first time, allow **Install unknown apps** for your browser/Files app, then tap **Install** (or **Update**).
+          EOF
+
+          if gh release view latest > /dev/null 2>&1; then
+            gh release edit latest \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file release-notes.md \
+              --latest
+            gh release upload latest release-assets/UniversalThemeStudio-latest.apk --clobber
+          else
+            gh release create latest release-assets/UniversalThemeStudio-latest.apk \
+              --target "${GITHUB_SHA}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file release-notes.md \
+              --latest
+          fi

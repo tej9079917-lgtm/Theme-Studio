@@ -1,0 +1,6 @@
+{
+  "name": "Universal Theme Studio",
+  "description": "Liquid Glass Material Design 3 personalization studio with system-synced Light/Dark/AMOLED and Material You dynamic colors, Wallpaper/Icon/Widget/App customization, Windows .theme designer & exporter, local-first Theme Composer, and Gemini AI Studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
