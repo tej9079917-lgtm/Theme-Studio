@@ -60,6 +60,7 @@ public sealed class MainForm : Form
     private readonly Button _openSoundsFolderButton;
 
     private SoundPlayer? _activePlayer;
+    private MemoryStream? _activeSoundStream;
 
     public MainForm(string? initialPath)
     {
@@ -114,19 +115,28 @@ public sealed class MainForm : Form
             Location = new Point(18, 38)
         };
 
+        var rightButtonsPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = 392,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            Padding = new Padding(0, 3, 0, 0),
+            BackColor = Color.Transparent
+        };
+
         var openBtn = CreateStyledButton("Open Bundle / Theme...", Color.FromArgb(59, 130, 246), Color.White);
         openBtn.Size = new Size(188, 38);
-        openBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        openBtn.Location = new Point(topPanel.Width - 398, 15);
+        openBtn.Margin = new Padding(0, 0, 10, 0);
         openBtn.Click += (_, _) => BrowseAndOpenFile();
 
         var winSoundSettingsBtn = CreateStyledButton("Windows Sound Settings", Color.FromArgb(30, 41, 69), Color.FromArgb(226, 232, 240));
         winSoundSettingsBtn.Size = new Size(184, 38);
-        winSoundSettingsBtn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        winSoundSettingsBtn.Location = new Point(topPanel.Width - 202, 15);
+        winSoundSettingsBtn.Margin = new Padding(0);
         winSoundSettingsBtn.Click += (_, _) => OpenWindowsSoundPanel();
 
-        topPanel.Controls.AddRange(new Control[] { headerTitle, headerSub, openBtn, winSoundSettingsBtn });
+        rightButtonsPanel.Controls.AddRange(new Control[] { openBtn, winSoundSettingsBtn });
+        topPanel.Controls.AddRange(new Control[] { rightButtonsPanel, headerTitle, headerSub });
 
         // Status Bar
         var statusStrip = new Panel
@@ -150,10 +160,10 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             SplitterDistance = 335,
-            BackColor = Color.FromArgb(11, 16, 32),
-            Panel1Padding = new Padding(16, 14, 8, 14),
-            Panel2Padding = new Padding(10, 14, 16, 14)
+            BackColor = Color.FromArgb(11, 16, 32)
         };
+        split.Panel1.Padding = new Padding(16, 14, 8, 14);
+        split.Panel2.Padding = new Padding(10, 14, 16, 14);
 
         // Left Pane: Themes + Sound Pack Slots
         var leftLayout = new TableLayoutPanel
@@ -637,8 +647,9 @@ public sealed class MainForm : Form
 
             _activePlayer?.Stop();
             _activePlayer?.Dispose();
-            var ms = new MemoryStream(sound.AudioBytes);
-            _activePlayer = new SoundPlayer(ms);
+            _activeSoundStream?.Dispose();
+            _activeSoundStream = new MemoryStream(sound.AudioBytes);
+            _activePlayer = new SoundPlayer(_activeSoundStream);
             _activePlayer.Play();
             SetStatus($"Playing {sound.PackName} — {sound.SlotLabel} ({sound.FileName})");
         }
